@@ -43,6 +43,7 @@ const { ASP_MOVES_PER_WEEK } = require('./subscriptionPlans');
 const { nyDateKey, nextNyOccurrence } = require('./nyTime');
 const { isManagedTier } = require('./curbCustody');
 const { getSuspension } = require('./aspSuspensions');
+const { suggestedVehicleOrNull } = require('./accountVehicle');
 
 const LEAD_MS = 45 * 60 * 1000; // start trying 45 min before the sweep
 const LATE_GRACE_MS = 5 * 60 * 1000; // stop trying 5 min after it starts
@@ -183,6 +184,9 @@ async function bookOccurrence(sub, day, occurrence, { io, notify, now }) {
             ? { lat: k.lat, lng: k.lng, streetAddress: k.streetAddress }
             : null;
     const otpCreatedAt = new Date();
+    // The car we've moved for them before, so the valet's form opens filled
+    // (createOrder does the same for the bookings people make themselves).
+    const suggestedVehicle = await suggestedVehicleOrNull(sub.user);
 
     const order = new Order({
         customer: sub.user,
@@ -192,6 +196,7 @@ async function bookOccurrence(sub, day, occurrence, { io, notify, now }) {
             streetAddress: address.streetAddress,
         },
         ...(keysAt ? { keysLocation: keysAt } : {}),
+        ...(suggestedVehicle ? { suggestedVehicle } : {}),
         parkingType: 'street',
         orderType: 'parking',
         duration: 90,

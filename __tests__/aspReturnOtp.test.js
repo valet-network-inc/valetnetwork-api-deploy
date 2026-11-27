@@ -487,6 +487,9 @@ describe('the sweep leaves one code in the world', () => {
             paymentStatus: 'paid',
             serviceType: 'park-and-hold',
             aspMode: true,
+            // Away mode: since Nov 27 2026 a plain street-cleaning move is one
+            // job and gets no return leg (sweepMoveOneJob.test.js).
+            awayMode: true,
             asp_time: new Date(Date.now() - 60 * 1000),
             conversationId: CHAT,
             parkingLocation: SPOT,
@@ -533,6 +536,9 @@ describe('the sweep leaves one code in the world', () => {
             paymentStatus: 'paid',
             serviceType: 'park-and-hold',
             aspMode: true,
+            // Away mode: since Nov 27 2026 a plain street-cleaning move is one
+            // job and gets no return leg (sweepMoveOneJob.test.js).
+            awayMode: true,
             asp_time: new Date(Date.now() - 60 * 1000),
             conversationId: 'accepted-at-chat',
             parkingLocation: SPOT,

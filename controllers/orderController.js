@@ -375,6 +375,33 @@ const retrievalHasCustody = async (order) => {
  *
  * Synchronous: everything it reads is on the document already.
  */
+/**
+ * A street-cleaning move is ONE job (Rishi, Nov 27 2026: "swipe to complete
+ * should've ended that order").
+ *
+ * The valet takes the keys, moves the car, saves the spot, hands the keys back
+ * on this same order and swipes. Until now the swipe left the move `parked`,
+ * and `runAspSweep` minted a return leg once the sweep's end time passed: a
+ * second job on the valet's screen for a key return that had already
+ * happened, 30 seconds to 20 minutes after they finished (Ross Vedder, Kim
+ * Marsar, Louisa Roeder, Romain Lapeyre, Melina Flabiano, Nov 13-25). Return
+ * codes last 30 days, so nothing on the move goes stale while the valet works
+ * it; the leg added nothing.
+ *
+ * Two kinds keep the leg:
+ *   - away mode: the valet holds that car for days and the leg is the return;
+ *   - a managed car's move (curbSweepDispatcher.bookMove): its custody row
+ *     points at the move and hops through the leg to re-arm at the new spot.
+ */
+const isPlainSweepMove = (order) =>
+    !!(order && order.aspMode && !order.awayMode && order.orderType === 'parking');
+
+const custodyFollowsMove = async (order) => {
+    const customerId = order && order.customer && (order.customer._id || order.customer);
+    const custody = await curbCustody.openFor(customerId);
+    return !!(custody && custody.currentOrder && String(custody.currentOrder) === String(order._id));
+};
+
 const retrievalBornInCustody = (order) => {
     if (order?.orderType !== 'retrieval') return false;
     // We were already holding the keys when this was booked, so there is no
@@ -1751,6 +1778,22 @@ exports.updateOrder = async (req, res) => {
                 ],
             });
             if (closingOut) updates.parkClosedAt = new Date();
+        }
+
+        // The swipe that closes a street-cleaning move out ends it: the keys
+        // came back on this order (the app gates the swipe on that handoff)
+        // and the car is on the street. See isPlainSweepMove.
+        if (updates.status === 'parked' && updates.parkClosedAt) {
+            const move = await Order.findById(orderId)
+                .select('customer status orderType aspMode awayMode')
+                .lean();
+            if (
+                isPlainSweepMove(move) &&
+                move.status === 'parked' &&
+                !(await custodyFollowsMove(move))
+            ) {
+                updates.status = 'completed';
+            }
         }
 
         // Check if vehicle info is required for parking/completion operations
@@ -3662,6 +3705,12 @@ const runAspSweep = async (io, now = new Date()) => {
                     if (!order.valet) {
                         // A parked ASP order with no valet on record shouldn't
                         // exist; skip it rather than crash the whole sweep.
+                        continue;
+                    }
+                    // A street-cleaning move stays one job: the valet finishes
+                    // it on the move itself and the swipe completes it. Only
+                    // away mode and a managed car's move get a return leg.
+                    if (isPlainSweepMove(order) && !(await custodyFollowsMove(order))) {
                         continue;
                     }
                     // This used to bail out if the valet had any other live

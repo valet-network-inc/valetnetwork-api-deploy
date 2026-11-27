@@ -207,6 +207,23 @@ async function suggestedVehicleFor(customerId) {
     return noted && looksLikeACar(noted) ? noted : null;
 }
 
+/**
+ * suggestedVehicleFor for the jobs the server books on its own (the plan's
+ * street-cleaning moves, a managed car's sweep move). Until Nov 27 2026 those
+ * carried no suggestion at all, so the valet's car form opened empty on every
+ * one of them and the car they had typed in last week looked "not saved": it
+ * was on the account, the order just never asked for it. A failed lookup only
+ * means an empty form; it never stops a move being booked.
+ */
+async function suggestedVehicleOrNull(customerId) {
+    try {
+        return await suggestedVehicleFor(customerId);
+    } catch (err) {
+        console.error('[accountVehicle] suggestion failed:', err.message);
+        return null;
+    }
+}
+
 module.exports = {
     normalizeVehicle,
     isComplete,
@@ -214,6 +231,7 @@ module.exports = {
     orderCarBelongsToCustomer,
     copyOrderCarToAccount,
     suggestedVehicleFor,
+    suggestedVehicleOrNull,
     MAX_CARS,
     plateKey,
     sameCar,

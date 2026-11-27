@@ -40,6 +40,7 @@ const curbCustody = require('./curbCustody');
 const operatorAlert = require('./operatorAlert');
 const { isEntitled, aspListPriceCents } = require('./subscriptionService');
 const { getSuspension } = require('./aspSuspensions');
+const { suggestedVehicleOrNull } = require('./accountVehicle');
 const { nyDateKey, nyClock } = require('./nyTime');
 const {
     LEAD_MS,
@@ -259,9 +260,12 @@ async function bookMove(custody, occurrence, window, { io, notify, now, staggerM
     const listPrice = await aspListPriceCents();
     const otpCreatedAt = new Date();
     const spot = custody.spot || {};
+    // The car on the account, so the valet's form opens filled.
+    const suggestedVehicle = await suggestedVehicleOrNull(custody.customer);
 
     const order = new Order({
         customer: custody.customer,
+        ...(suggestedVehicle ? { suggestedVehicle } : {}),
         // From where the CAR ACTUALLY IS, never from the address the customer
         // typed at signup. On these plans they typed no address at all, and the
         // car may be three blocks from wherever they last were.

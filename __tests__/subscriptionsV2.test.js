@@ -734,6 +734,9 @@ describe('runAspSweep return-leg dedup', () => {
             orderType: 'parking',
             serviceType: 'park-and-hold',
             aspMode: true,
+            // Away mode keeps its return leg; a plain street-cleaning move is
+            // one job since Nov 27 2026 (sweepMoveOneJob.test.js).
+            awayMode: true,
             asp_time: new Date(Date.now() - 5 * 60 * 1000),
             valet: valet._id,
             aspNotificationSent: true,
@@ -781,6 +784,9 @@ describe('runAspSweep return-leg dedup', () => {
             orderType: 'parking',
             serviceType: 'park-and-hold',
             aspMode: true,
+            // Away mode keeps its return leg; a plain street-cleaning move is
+            // one job since Nov 27 2026 (sweepMoveOneJob.test.js).
+            awayMode: true,
             asp_time: new Date(Date.now() - 5 * 60 * 1000),
             valet: valet._id,
             aspNotificationSent: true,
