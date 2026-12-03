@@ -305,7 +305,16 @@ const UNUSABLE_MESSAGE = "That code can't be used on this plan.";
 const MIN_FIRST_INVOICE_CENTS = 100;
 
 function isDiscount(promo) {
-    return !!promo && (promo.kind === 'percent_off' || promo.kind === 'amount_off' || !!promo.friendDiscount);
+    return !!promo && (promo.kind === 'percent_off' || promo.kind === 'amount_off' || !!promo.friendDiscount || trialWithDiscount(promo));
+}
+
+/**
+ * A free trial that also takes money off the bills after it (Dec 3 2026,
+ * Rishi for Jeana Marinelli: the first week free, then $250/mo for 2 months).
+ * Stripe takes both on one subscription: the trial days, then the coupon.
+ */
+function trialWithDiscount(promo) {
+    return !!promo && promo.kind === 'free_trial' && (promo.amountOffCents > 0 || promo.percentOff > 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -351,10 +360,12 @@ function money(cents) {
 
 /** One bill at `amountCents` with the code's discount taken off. */
 function discountedCents(promo, amountCents) {
-    if (promo.kind === 'percent_off') {
+    if (promo.kind === 'percent_off' || (trialWithDiscount(promo) && promo.percentOff > 0)) {
         return Math.round((amountCents * (100 - promo.percentOff)) / 100);
     }
-    if (promo.kind === 'amount_off' || promo.friendDiscount) return Math.max(0, amountCents - promo.amountOffCents);
+    if (promo.kind === 'amount_off' || promo.friendDiscount || trialWithDiscount(promo)) {
+        return Math.max(0, amountCents - promo.amountOffCents);
+    }
     return amountCents;
 }
 
@@ -493,7 +504,7 @@ async function ensureStripeCoupon(promo) {
     const id = String(promo.promoCodeId || promo.code);
     const coupon = await stripe.coupons.create(
         {
-            ...(promo.kind === 'percent_off'
+            ...(promo.kind === 'percent_off' || (trialWithDiscount(promo) && promo.percentOff > 0)
                 ? { percent_off: promo.percentOff }
                 : { amount_off: promo.amountOffCents, currency: 'usd' }),
             duration: promo.duration || 'once',
@@ -675,6 +686,7 @@ module.exports = {
     describe,
     trialLabel,
     isDiscount,
+    trialWithDiscount,
     discountedCents,
     discountRefusal,
     ensureStripeCoupon,

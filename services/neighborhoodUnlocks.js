@@ -254,7 +254,19 @@ async function startCharge(member) {
     } catch (err) {
         console.error('neighborhoodUnlocks: promo lookup failed:', err.message);
     }
-    if (promo && promo.kind === 'free_trial' && promo.trialDays) return { cents: 0, freeDays: promo.trialDays };
+    if (promo && promo.kind === 'free_trial' && promo.trialDays) {
+        // A free trial that also lowers the bills after it: what those bills
+        // are, and for how many months (null = for as long as the plan runs).
+        if (isDiscount(promo)) {
+            return {
+                cents: 0,
+                freeDays: promo.trialDays,
+                introCents: discountedCents(promo, amount),
+                introMonths: promo.duration === 'repeating' ? promo.durationInMonths || 1 : promo.duration === 'once' ? 1 : null,
+            };
+        }
+        return { cents: 0, freeDays: promo.trialDays };
+    }
     if (promo && isDiscount(promo)) return { cents: discountedCents(promo, amount), freeDays: 0 };
     return { cents: amount, freeDays: 0 };
 }
@@ -920,6 +932,15 @@ async function memberView(member, now = new Date()) {
     const unit = member.plan.interval === 'week' ? '/wk' : '/mo';
     const amount = dollars(member.plan.amountCents);
     const charge = await startCharge(member);
+    // "$250/mo for 2 months, then $300/mo" when their code lowers the first
+    // bills after a free trial; the plain price otherwise.
+    const intro =
+        charge.introCents != null && charge.introCents !== member.plan.amountCents
+            ? charge.introMonths
+                ? `${dollars(charge.introCents)}${unit} for ${charge.introMonths} month${charge.introMonths === 1 ? '' : 's'}, then ${amount}${unit}`
+                : `${dollars(charge.introCents)}${unit}`
+            : null;
+    const priceText = intro || `${amount}${unit}`;
     const street = shortStreet(member.homeAddress);
     const rep = await repFirstName(member.rep);
     const count = state ? state.count : 0;
@@ -935,7 +956,7 @@ async function memberView(member, now = new Date()) {
     else if (count === UNLOCK_AT - 1) variant = 'last';
 
     const copy = {
-        priceLine: `${amount}${unit} · Permanent valet in ${name}`,
+        priceLine: `${priceText} · Permanent valet in ${name}`,
         progress: `${count} of ${UNLOCK_AT} in ${name}`,
     };
     if (variant === 'invite') {
@@ -943,7 +964,7 @@ async function memberView(member, now = new Date()) {
             title: `Permanent valet at ${street}`,
             body: `${repSet.trim()} ${name} unlocks at ${UNLOCK_AT} subscribers. You’re not charged until it does.`.trim(),
             cta: 'Add a card and join',
-            fine: `Your card is charged ${amount}${unit} after ${name} unlocks.`,
+            fine: `Your card is charged ${priceText} after ${name} unlocks.`,
             secondary: 'Not for me',
         });
     } else if (variant === 'last') {
@@ -988,7 +1009,7 @@ async function memberView(member, now = new Date()) {
         after = {
             title: `Starts ${longDay(startsAt)}`,
             body: charge.freeDays
-                ? `Your Permanent valet plan starts that morning. The first ${charge.freeDays} days are free, then ${amount}${unit} on your ${card || 'card'}.`
+                ? `Your Permanent valet plan starts that morning. The first ${charge.freeDays} days are free, then ${priceText} on your ${card || 'card'}.`
                 : `Your ${card || 'card'} is charged ${dollars(charge.cents)} that morning and your Permanent valet plan starts. ${renews}`,
             badge: `${name} unlocked`,
             secondary: 'Cancel before it starts',
@@ -1031,6 +1052,9 @@ async function memberView(member, now = new Date()) {
             // The start day's charge after their code, and a free trial's days.
             firstChargeCents: charge.cents,
             freeDays: charge.freeDays,
+            // A code's lower price for the first months after the free days.
+            introCents: charge.introCents ?? null,
+            introMonths: charge.introMonths ?? null,
         },
         rep: rep ? { firstName: rep } : null,
         copy,

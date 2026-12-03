@@ -971,6 +971,9 @@ async function waitingPlanFor(userId) {
         startsAt: view.startsAt,
         firstChargeCents: view.price.firstChargeCents,
         freeDays: view.price.freeDays,
+        introCents: view.price.introCents,
+        introMonths: view.price.introMonths,
+        priceLabel: view.price.label,
         // As the neighborhood stands: /park's plan page shows the start date
         // once it has unlocked. status 'waiting' already says the plan isn't live.
         unlock: view.unlock,
