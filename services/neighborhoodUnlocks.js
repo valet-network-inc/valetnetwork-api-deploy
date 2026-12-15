@@ -5,7 +5,8 @@
 //
 //   - It unlocks at 10 members with a card saved, counting every rep's
 //     invites and every self-signup (models/UnlockMember.js).
-//   - Plans start 3 days after the unlock. Every saved card is charged at
+//   - Plans start 3 days after the unlock, or on the neighborhood's
+//     EARLIEST_START day if that is later. Every saved card is charged at
 //     8 AM ET that day, and Rishi gets an operator alert at the unlock to
 //     station a valet.
 //   - Once a neighborhood is unlocked, a new subscriber starts the moment
@@ -39,6 +40,10 @@ const { getPlan } = require('./subscriptionPlans');
 const UNLOCK_AT = 10;
 const START_DELAY_DAYS = 3;
 const START_HOUR_ET = 8;
+// No plan in these neighborhoods starts before this New York day, at
+// START_HOUR_ET, however early the 10th card comes. Upper West Side: Rishi
+// set Saturday, January 9, 2027 (Dec 10, 2026).
+const EARLIEST_START = new Map([['manhattan-upper-west-side', { year: 2027, month: 1, day: 9 }]]);
 // A start claimed this long ago and never finished is retried. The retry
 // reuses the idempotency key, so Stripe hands back what the first try made.
 const STUCK_START_MS = 10 * 60 * 1000;
@@ -60,11 +65,18 @@ function requireStripe() {
 // Dates and words
 // ---------------------------------------------------------------------------
 
-/** 8 AM ET on the third New York day after `at`. */
-function startDateAfter(at) {
+/**
+ * 8 AM ET on the third New York day after `at`, or on neighborhood `key`'s
+ * EARLIEST_START day if that is later.
+ */
+function startDateAfter(at, key) {
     const c = nyClock(at);
     const d = new Date(Date.UTC(c.year, c.month - 1, c.day + START_DELAY_DAYS));
-    return nyWallTimeToInstant(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), START_HOUR_ET, 0);
+    const start = nyWallTimeToInstant(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), START_HOUR_ET, 0);
+    const floor = key ? EARLIEST_START.get(key) : null;
+    if (!floor) return start;
+    const earliest = nyWallTimeToInstant(floor.year, floor.month, floor.day, START_HOUR_ET, 0);
+    return earliest > start ? earliest : start;
 }
 
 const fmt = (date, opts) => new Date(date).toLocaleDateString('en-US', { timeZone: 'America/New_York', ...opts });
@@ -286,7 +298,7 @@ function startChargeLine(charge, when = 'that morning') {
 async function checkUnlock(key, now = new Date()) {
     const count = await countFor(key);
     if (count < UNLOCK_AT) return { unlocked: false, count };
-    const startsAt = startDateAfter(now);
+    const startsAt = startDateAfter(now, key);
     const table = await getTable();
     const row = neighborhoodByKey(table, key);
     let won;
@@ -975,7 +987,7 @@ async function memberView(member, now = new Date()) {
             body: `Join your neighbors on Valet Network. When you join, Permanent valet unlocks for you and ${others} neighbors.${repSet}`,
             neighbors: `${others} neighbors in`,
             cta: `Add a card and unlock ${name}`,
-            fine: `Plans start ${longDay(startDateAfter(now))}.`,
+            fine: `Plans start ${longDay(startDateAfter(now, member.neighborhood))}.`,
             secondary: 'Not for me',
         });
     } else {

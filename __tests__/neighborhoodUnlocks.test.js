@@ -205,3 +205,40 @@ test("joining on your own closes a rep's open invite to your number", async () =
     expect(closed).toMatchObject({ status: 'left', endedBecause: 'joined_elsewhere' });
     expect((await UnlockMember.findById(other._id).lean()).status).toBe('invited');
 });
+
+test('the Upper West Side never starts before Sat Jan 9 2027, 8 AM ET', async () => {
+    const UWS = 'manhattan-upper-west-side';
+    // Tue Dec 15 2026, 10 AM ET: 3 days later is Fri Dec 18, but the floor holds it to Jan 9, 8 AM EST.
+    const dec15 = new Date('2026-12-15T15:00:00Z');
+    expect(unlocks.startDateAfter(dec15, UWS).toISOString()).toBe('2027-01-09T13:00:00.000Z');
+    // Past the floor it's the usual 3 days: Fri Jan 8 → Mon Jan 11.
+    expect(unlocks.startDateAfter(new Date('2027-01-08T15:00:00Z'), UWS).toISOString()).toBe('2027-01-11T13:00:00.000Z');
+    // Every other neighborhood keeps 3 days.
+    expect(unlocks.startDateAfter(dec15, CHELSEA).toISOString()).toBe('2026-12-18T13:00:00.000Z');
+    expect(unlocks.startDateAfter(dec15).toISOString()).toBe('2026-12-18T13:00:00.000Z');
+
+    const uwsMember = async (i) => {
+        const m = await waitingMember(i);
+        await UnlockMember.updateOne({ _id: m._id }, { $set: { neighborhood: UWS, neighborhoodName: 'Upper West Side' } });
+        return UnlockMember.findById(m._id);
+    };
+    // Nine cards on Dec 15: the 10th person's screen says Jan 9.
+    for (let i = 0; i < 9; i++) await unlocks.markCardSaved(await uwsMember(i), `pm_${i}`, dec15);
+    const tenth = await uwsMember(9);
+    const view = await unlocks.memberView(tenth, dec15);
+    expect(view.variant).toBe('last');
+    expect(view.copy.fine).toBe('Plans start Saturday, Jan 9.');
+
+    // The 10th card on Dec 15 unlocks it for Jan 9, not Dec 18.
+    await unlocks.markCardSaved(tenth, 'pm_9', dec15);
+    const hood = await NeighborhoodUnlock.findOne({ key: UWS });
+    expect(hood.startsAt.toISOString()).toBe('2027-01-09T13:00:00.000Z');
+    expect(operatorAlert.raise.mock.calls[0][0].payload.Starts).toBe('2027-01-09T13:00:00.000Z');
+    expect(await UnlockMember.countDocuments({ neighborhood: UWS, status: 'scheduled', startsAt: hood.startsAt })).toBe(10);
+
+    // 8 AM Dec 18, the old start, charges nothing. 8 AM Jan 9 charges all ten.
+    await unlocks.tick({ now: new Date('2026-12-18T13:00:30Z') });
+    expect(created).toHaveLength(0);
+    await unlocks.tick({ now: new Date('2027-01-09T13:00:30Z') });
+    expect(created).toHaveLength(10);
+});
