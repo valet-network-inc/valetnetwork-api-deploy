@@ -58,6 +58,8 @@ function line(label, amountCents, kind, amount) {
 /**
  * Build the /price response.
  *   { tier, interval, movesPerWeek?, address?, promoCode?, userId? }
+ * `adjustQuote(quote, table)` may re-price a quote: past a neighborhood's
+ * waitlist, a new Permanent valet plan is the regular price.
  * `waitlistFor(quote)` answers whether the quote's neighborhood is still
  * locked (the controller passes the unlock service's; tests pass their own).
  * Returns { status, body }.
@@ -70,6 +72,7 @@ async function buildPriceQuote({
     promoCode,
     userId,
     waitlistFor = null,
+    adjustQuote = null,
     now = new Date(),
 } = {}) {
     const table = await getTable();
@@ -92,6 +95,7 @@ async function buildPriceQuote({
     let applyTo = promo ? applyToFor(promo, choice) : null;
     let target = applyTo || choice;
     let quote = quotePlan(table, { ...target, homeAddress: address });
+    if (adjustQuote) quote = await adjustQuote(quote, table);
 
     // A dollar code bigger than the bill is refused here rather than at
     // checkout, and the customer keeps the plan they picked.
@@ -103,6 +107,7 @@ async function buildPriceQuote({
             applyTo = null;
             target = choice;
             quote = quotePlan(table, { ...target, homeAddress: address });
+            if (adjustQuote) quote = await adjustQuote(quote, table);
         }
     }
 
@@ -201,6 +206,9 @@ async function buildPriceQuote({
             interval: quote.interval,
             movesPerWeek: quote.plan.perMove ? quote.quantity : undefined,
             amountCents,
+            // Past the neighborhood's waitlist: the regular price, and the
+            // waitlist's price it replaced.
+            ...(quote.regular ? { regular: true, waitlistAmountCents: quote.waitlistAmountCents } : {}),
             area: quote.area,
             promo: described,
             dueTodayCents,

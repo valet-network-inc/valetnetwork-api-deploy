@@ -42,7 +42,9 @@ const SubscriptionSchema = new mongoose.Schema(
         },
         // More than one car on the plan (Nov 4 2026, Rishi: "if an account is on
         // a plan, and another account is added to the plan, an additional car on
-        // the plan is another $150/mo"). The plan covers 1 + extraCars cars at a
+        // the plan is another $150/mo"; Dec 17 2026: on the Upper West Side, half
+        // the plan's own price, so $150 on $300 and $250 on $500). The plan covers
+        // 1 + extraCars cars at a
         // time; they bill as one more Stripe item (metadata vn: 'extra_car', its
         // id in extraCarStripeItemId) at extraCarAmountCents each.
         extraCars: {

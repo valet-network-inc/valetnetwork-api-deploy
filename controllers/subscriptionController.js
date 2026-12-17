@@ -381,7 +381,10 @@ exports.checkPromo = async (req, res) => {
         const mismatch = planMismatch(promo, { tier, interval, movesPerWeek });
         const target = applyTo || { tier, interval, movesPerWeek };
         const table = await getTable();
-        const quote = quotePlan(table, { ...target, homeAddress: hasPoint(homeAddress) ? homeAddress : null });
+        const quote = await unlocks.atRegularPrice(
+            quotePlan(table, { ...target, homeAddress: hasPoint(homeAddress) ? homeAddress : null }),
+            table
+        );
         let amountCents;
         if (!quote.error) {
             amountCents = quote.amountCents;
@@ -425,6 +428,7 @@ exports.quotePrice = async (req, res) => {
             promoCode: b.promoCode,
             userId: b.userId,
             waitlistFor: unlocks.waitlistForQuote,
+            adjustQuote: unlocks.atRegularPrice,
         });
         res.status(status).json(body);
     } catch (err) {
@@ -496,9 +500,11 @@ exports.getPlans = async (req, res) => {
 // priced per weekly move (quantity 1-2); other tiers are flat (quantity 1).
 // Permanent valet is priced at its address from the live table, unless `legacy`
 // says this is a locked subscription keeping its old catalog price.
-async function resolvePlanPurchase(table, choice) {
-    const quote = quotePlan(table, choice);
+async function resolvePlanPurchase(table, choice, { regular = false } = {}) {
+    let quote = quotePlan(table, choice);
     if (quote.error) return quote;
+    // A new Permanent valet plan, past its neighborhood's waitlist.
+    if (regular) quote = await unlocks.atRegularPrice(quote, table);
     return { ...quote, priceId: await resolveStripePrice(quote) };
 }
 
@@ -573,12 +579,17 @@ exports.createSubscription = async (req, res) => {
             if (homeError) return res.status(400).json({ success: false, message: homeError });
         }
         const table = await getTable();
-        const quote = quotePlan(table, {
-            tier,
-            interval,
-            movesPerWeek,
-            homeAddress: tier === 'home_garage' ? homeAddress : null,
-        });
+        // Past a neighborhood's first 10 (its waitlist), a new Permanent
+        // valet plan is the regular price (the Upper West Side, for now).
+        const quote = await unlocks.atRegularPrice(
+            quotePlan(table, {
+                tier,
+                interval,
+                movesPerWeek,
+                homeAddress: tier === 'home_garage' ? homeAddress : null,
+            }),
+            table
+        );
         if (quote.error) {
             return res.status(quote.status).json({ success: false, code: quote.code, message: quote.error });
         }
@@ -1431,13 +1442,18 @@ exports.changePlan = async (req, res) => {
                 ? { streetAddress: sub.homeAddress.streetAddress, lat: sub.homeAddress.lat, lng: sub.homeAddress.lng }
                 : null);
         const table = await getTable();
-        const purchase = await resolvePlanPurchase(table, {
-            tier: targetTier,
-            interval: interval || sub.interval,
-            movesPerWeek: movesPerWeek ?? sub.movesPerWeek,
-            homeAddress: targetTier === 'home_garage' ? spot : null,
-            legacy,
-        });
+        const purchase = await resolvePlanPurchase(
+            table,
+            {
+                tier: targetTier,
+                interval: interval || sub.interval,
+                movesPerWeek: movesPerWeek ?? sub.movesPerWeek,
+                homeAddress: targetTier === 'home_garage' ? spot : null,
+                legacy,
+            },
+            // Into Permanent valet from another plan: a new plan there.
+            { regular: targetTier !== sub.tier }
+        );
         if (purchase.error) {
             return res.status(purchase.status).json({ success: false, code: purchase.code, message: purchase.error });
         }
@@ -1519,7 +1535,16 @@ function movePricing(table, sub, homeAddress, now = new Date()) {
     if (!area) return { offered: false, area: null };
     const label = { borough: area.borough, neighborhood: area.neighborhood, label: area.label };
     if (isLocked(sub)) return { offered: true, locked: true, area: label };
-    const quote = quotePlan(table, { tier: 'home_garage', interval: sub.interval, homeAddress });
+    let quote = quotePlan(table, { tier: 'home_garage', interval: sub.interval, homeAddress });
+    // A plan sold at the regular price, past its neighborhood's waitlist (the
+    // Upper West Side, for now), keeps it when the car's home moves: a move
+    // never takes it under $500.
+    const regular = unlocks.regularCents(sub.interval, table);
+    const listed = sub.pricing && sub.pricing.listAmountCents;
+    const soldRegular = listed === regular && unlocks.hasRegularPrice(sub.pricing.neighborhoodKey);
+    if (!quote.error && soldRegular && quote.amountCents < regular) {
+        quote = { ...quote, unitAmountCents: regular, amountCents: regular, regular: true };
+    }
     // The amount the next bill would carry if they stayed put: a price an
     // earlier move left waiting, or what they pay now.
     const nextBaseCents = sub.pendingAmountCents ?? sub.amountCents;

@@ -223,7 +223,13 @@ exports.neighborhood = wrap(async (req, res) => {
             needed: state.needed,
             unlocked: state.unlocked,
             startsAt: state.startsAt,
-            monthlyCents: row.monthlyCents,
+            // What a new sign-up pays: the waitlist's price, or the regular
+            // price once the neighborhood (the Upper West Side, for now) has
+            // unlocked.
+            monthlyCents:
+                state.unlocked && unlocks.hasRegularPrice(row.key)
+                    ? Math.max(row.monthlyCents, unlocks.REGULAR_MONTHLY_CENTS)
+                    : row.monthlyCents,
         },
     });
 });

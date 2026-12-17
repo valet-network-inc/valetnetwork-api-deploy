@@ -32,9 +32,10 @@ const stripeClient = require('./stripeClient');
 const operatorAlert = require('./operatorAlert');
 const realtime = require('./realtime');
 const { phoneCode } = require('./phoneCodes');
-const { getTable, neighborhoodByKey, garagePriceAt } = require('./neighborhoodPricing');
+const { getTable, neighborhoodByKey, garagePriceAt, weeklyFromMonthly } = require('./neighborhoodPricing');
 const { dollars, pricingSnapshot, resolveStripePrice } = require('./planPricing');
 const { nyClock, nyWallTimeToInstant } = require('./nyTime');
+const { REGULAR_MONTHLY_CENTS, hasRegularPrice } = require('./regularPrice');
 const { getPlan } = require('./subscriptionPlans');
 
 const UNLOCK_AT = 10;
@@ -44,6 +45,7 @@ const START_HOUR_ET = 8;
 // START_HOUR_ET, however early the 10th card comes. Upper West Side: Rishi
 // set Saturday, January 9, 2027 (Dec 10, 2026).
 const EARLIEST_START = new Map([['manhattan-upper-west-side', { year: 2027, month: 1, day: 9 }]]);
+
 // A start claimed this long ago and never finished is retried. The retry
 // reuses the idempotency key, so Stripe hands back what the first try made.
 const STUCK_START_MS = 10 * 60 * 1000;
@@ -182,6 +184,27 @@ async function waitlistForQuote(quote) {
         needed: state.needed,
         note: waitlistNote(state.name, state.count),
     };
+}
+
+/** The regular price on this interval: $500 a month, or its weekly share. */
+function regularCents(interval, table) {
+    return interval === 'week' ? weeklyFromMonthly(REGULAR_MONTHLY_CENTS, table) : REGULAR_MONTHLY_CENTS;
+}
+
+/**
+ * A new Permanent valet quote at the regular price when its neighborhood (the
+ * Upper West Side, for now: regularPrice.js) has already unlocked: its
+ * waitlist's first 10 cards are in. Anything else comes back as it was, and
+ * a price is never lowered. Whoever is already on a plan or on the waitlist
+ * keeps the price stamped when they joined (UnlockMember.plan).
+ */
+async function atRegularPrice(quote, table = null) {
+    if (!quote || quote.error || !quote.garage || !quote.area || !hasRegularPrice(quote.area.key)) return quote;
+    const full = await NeighborhoodUnlock.exists({ key: quote.area.key, unlockedAt: { $exists: true } });
+    if (!full) return quote;
+    const cents = regularCents(quote.interval, table || (await getTable()));
+    if (!(cents > quote.amountCents)) return quote;
+    return { ...quote, unitAmountCents: cents, amountCents: cents, regular: true, waitlistAmountCents: quote.amountCents };
 }
 
 async function touchNeighborhood(key, fields) {
@@ -323,6 +346,21 @@ async function checkUnlock(key, now = new Date()) {
         { neighborhood: key, status: 'waiting' },
         { $set: { status: 'scheduled', startsAt } }
     );
+    // The waitlist is full: anyone still at the card step pays the regular
+    // price if they save a card now (the Upper West Side, for now). Their
+    // card screen shows it before then.
+    for (const interval of hasRegularPrice(key) ? ['month', 'week'] : []) {
+        const cents = regularCents(interval, table);
+        await UnlockMember.updateMany(
+            {
+                neighborhood: key,
+                status: { $in: ['pending_card', 'invited'] },
+                'plan.interval': interval,
+                'plan.amountCents': { $lt: cents },
+            },
+            { $set: { 'plan.amountCents': cents } }
+        );
+    }
     const name = (row && row.name) || key;
     await operatorAlert.raise({
         kind: 'neighborhood_unlocked',
@@ -1087,6 +1125,10 @@ async function memberView(member, now = new Date()) {
 
 module.exports = {
     UNLOCK_AT,
+    REGULAR_MONTHLY_CENTS,
+    regularCents,
+    atRegularPrice,
+    hasRegularPrice,
     startDateAfter,
     waitlistNote,
     shortStreet,

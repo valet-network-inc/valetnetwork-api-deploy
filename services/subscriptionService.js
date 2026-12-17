@@ -35,9 +35,19 @@ const MAX_EXTRA_CARS = 2;
 const EXTRA_CAR_TIERS = new Set(['home_garage', 'valet_anywhere']);
 const carsOnPlan = (sub) => 1 + Math.max(0, Math.min(MAX_EXTRA_CARS, Number(sub && sub.extraCars) || 0));
 
-/** What one more car costs on this plan: $150 a month, or the table's weekly share on a weekly plan. */
+/**
+ * What one more car costs on this plan. On the Upper West Side, half the
+ * plan's own price (Rishi, Dec 17 2026: "1/2 the rate of the price of the
+ * plan", only the UWS for now), so $150 on a waitlist member's $300 and $250
+ * on the regular $500, and a weekly plan there pays half its weekly price.
+ * Elsewhere $150 a month, or the table's weekly share on a weekly plan. A car
+ * already added keeps the price it was added at.
+ */
 async function extraCarAmountCents(sub) {
     if (sub && sub.extraCarAmountCents) return sub.extraCarAmountCents;
+    const { hasRegularPrice } = require('./regularPrice');
+    const plan = sub && ((sub.pricing && sub.pricing.listAmountCents) || sub.amountCents);
+    if (plan && hasRegularPrice(sub.pricing && sub.pricing.neighborhoodKey)) return Math.round(plan / 2);
     if (!sub || sub.interval !== 'week') return EXTRA_CAR_MONTHLY_CENTS;
     const { getTable, weeklyFromMonthly } = require('./neighborhoodPricing');
     return weeklyFromMonthly(EXTRA_CAR_MONTHLY_CENTS, await getTable());
