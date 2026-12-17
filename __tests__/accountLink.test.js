@@ -1004,7 +1004,7 @@ describe('the brief: tests to write', () => {
         expect(status.statusCode).toBe(200);
         expect(status.body.status).toBe('none');
         expect(status.body.partner).toBeNull();
-        expect(status.body.plan).toEqual({ heldBy: null, tier: null, name: null });
+        expect(status.body.plan).toEqual({ heldBy: null, tier: null, name: null, interval: null, extraCarAmountCents: null });
         expect(await accountLinks.householdIds(bob._id)).toEqual([String(bob._id)]);
         // Bob is free to link with somebody else.
         const carol = await makeUser({ firstName: 'Carol' });
@@ -1126,7 +1126,13 @@ describe('what the other person may see', () => {
         expect(Object.keys(s.body.link).sort()).toEqual(LINK_KEYS);
         expect(s.body.link.role).toBe('inviter');
         expect(s.body.link.expiresAt).toBeTruthy();
-        expect(s.body.plan).toEqual({ heldBy: 'self', tier: 'home_garage', name: 'Permanent valet' });
+        expect(s.body.plan).toEqual({
+            heldBy: 'self',
+            tier: 'home_garage',
+            name: 'Permanent valet',
+            interval: 'month',
+            extraCarAmountCents: 15000,
+        });
         expect(s.body.partner).toBeNull();
         expect(s.body.waitingFor).toBeNull();
         expect(s.body.askedPhone).toBeNull();
@@ -1159,7 +1165,13 @@ describe('what the other person may see', () => {
         expect(Object.keys(s.body.partner).sort()).toEqual(SUMMARY_KEYS);
         expect(s.body.partner.firstName).toBe('Alice');
         expect(s.body.link.authorizedAt).toBeTruthy();
-        expect(s.body.plan).toEqual({ heldBy: 'partner', tier: 'home_garage', name: 'Permanent valet' });
+        expect(s.body.plan).toEqual({
+            heldBy: 'partner',
+            tier: 'home_garage',
+            name: 'Permanent valet',
+            interval: 'month',
+            extraCarAmountCents: 15000,
+        });
         noSecrets(s.body, alice);
 
         s = await api.status(alice);

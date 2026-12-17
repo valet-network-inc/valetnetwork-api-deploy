@@ -186,6 +186,21 @@ async function waitlistForQuote(quote) {
     };
 }
 
+/** Whether a new plan at this neighborhood is the regular price now: it has
+ *  the rule (the Upper West Side, for now) and its first 10 cards are in. */
+async function regularInForce(key) {
+    if (!hasRegularPrice(key)) return false;
+    return !!(await NeighborhoodUnlock.exists({ key, unlockedAt: { $exists: true } }));
+}
+
+/** Whether this subscription was sold at the regular price: an Upper West
+ *  Side plan listed at it. It keeps it on an address move or an interval
+ *  switch, where a first-10 plan keeps the table's price. */
+function soldAtRegular(sub, table) {
+    const p = sub && sub.pricing;
+    return !!p && hasRegularPrice(p.neighborhoodKey) && p.listAmountCents === regularCents(sub.interval, table);
+}
+
 /** The regular price on this interval: $500 a month, or its weekly share. */
 function regularCents(interval, table) {
     return interval === 'week' ? weeklyFromMonthly(REGULAR_MONTHLY_CENTS, table) : REGULAR_MONTHLY_CENTS;
@@ -199,9 +214,8 @@ function regularCents(interval, table) {
  * keeps the price stamped when they joined (UnlockMember.plan).
  */
 async function atRegularPrice(quote, table = null) {
-    if (!quote || quote.error || !quote.garage || !quote.area || !hasRegularPrice(quote.area.key)) return quote;
-    const full = await NeighborhoodUnlock.exists({ key: quote.area.key, unlockedAt: { $exists: true } });
-    if (!full) return quote;
+    if (!quote || quote.error || !quote.garage || !quote.area) return quote;
+    if (!(await regularInForce(quote.area.key))) return quote;
     const cents = regularCents(quote.interval, table || (await getTable()));
     if (!(cents > quote.amountCents)) return quote;
     return { ...quote, unitAmountCents: cents, amountCents: cents, regular: true, waitlistAmountCents: quote.amountCents };
@@ -885,6 +899,11 @@ async function createRepInvite({ rep, phone, homeAddress, name, email, vehicle, 
         const { NOT_OFFERED_MESSAGE } = require('./neighborhoodPricing');
         return { error: NOT_OFFERED_MESSAGE };
     }
+    // Past the first 10 (the Upper West Side, for now), a rep's new
+    // subscriber pays the regular price like anyone else.
+    const amountCents = (await regularInForce(price.key))
+        ? Math.max(price.amountCents, regularCents(interval, table))
+        : price.amountCents;
     const member = await UnlockMember.create({
         neighborhood: price.key,
         borough: price.borough,
@@ -892,7 +911,7 @@ async function createRepInvite({ rep, phone, homeAddress, name, email, vehicle, 
         source: 'rep',
         status: 'invited',
         rep,
-        plan: { tier: 'home_garage', interval, amountCents: price.amountCents, commissionCents: price.commissionCents },
+        plan: { tier: 'home_garage', interval, amountCents, commissionCents: price.commissionCents },
         homeAddress: { streetAddress: homeAddress.streetAddress, lat: homeAddress.lat, lng: homeAddress.lng },
         ...(vehicle ? { vehicle } : {}),
         contact: { name, phone: String(phone).trim(), email },
@@ -926,6 +945,14 @@ async function editMember(member, { homeAddress, vehicle } = {}) {
             return { error: NOT_OFFERED_MESSAGE, code: 'NOT_OFFERED' };
         }
         const moved = price.key !== member.neighborhood;
+        // Past the first 10 (the Upper West Side, for now): a member at the
+        // regular price keeps it, and one moving in from elsewhere takes it.
+        // One of the first 10 keeps the table's price.
+        let amountCents = price.amountCents;
+        if (await regularInForce(price.key)) {
+            const regular = regularCents(member.plan.interval || 'month', table);
+            if (moved || member.plan.amountCents >= regular) amountCents = Math.max(amountCents, regular);
+        }
         if (moved && ['waiting', 'scheduled'].includes(member.status)) {
             // A saved card moves with them, but into the new neighborhood's
             // count, so the old one may un-schedule nothing (it is already
@@ -936,7 +963,7 @@ async function editMember(member, { homeAddress, vehicle } = {}) {
         member.neighborhood = price.key;
         member.borough = price.borough;
         member.neighborhoodName = price.label;
-        member.plan.amountCents = price.amountCents;
+        member.plan.amountCents = amountCents;
         member.plan.commissionCents = price.commissionCents;
         member.homeAddress = { streetAddress: homeAddress.streetAddress, lat: homeAddress.lat, lng: homeAddress.lng };
         await member.save();
@@ -1129,6 +1156,8 @@ module.exports = {
     regularCents,
     atRegularPrice,
     hasRegularPrice,
+    regularInForce,
+    soldAtRegular,
     startDateAfter,
     waitlistNote,
     shortStreet,

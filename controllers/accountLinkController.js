@@ -53,6 +53,7 @@ const AccountLink = require('../models/AccountLink');
 const Subscription = require('../models/Subscription');
 const User = require('../models/User');
 const { getPlan } = require('../services/subscriptionPlans');
+const { EXTRA_CAR_TIERS, extraCarAmountCents } = require('../services/subscriptionService');
 const {
     partnerSummary,
     firstNameOf,
@@ -744,6 +745,10 @@ exports.status = async (req, res) => {
             heldBy: sub ? (household.heldBy === 'self' ? 'self' : 'partner') : null,
             tier: sub ? sub.tier : null,
             name: sub ? (getPlan(sub.tier) || {}).name || null : null,
+            // What a second car on this plan costs, for the panel's note:
+            // half the plan on the Upper West Side, $150 a month elsewhere.
+            interval: sub ? sub.interval : null,
+            extraCarAmountCents: sub && EXTRA_CAR_TIERS.has(sub.tier) ? await extraCarAmountCents(sub) : null,
         };
 
         const answer = {

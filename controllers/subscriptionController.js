@@ -1451,8 +1451,9 @@ exports.changePlan = async (req, res) => {
                 homeAddress: targetTier === 'home_garage' ? spot : null,
                 legacy,
             },
-            // Into Permanent valet from another plan: a new plan there.
-            { regular: targetTier !== sub.tier }
+            // Into Permanent valet from another plan: a new plan there. A plan
+            // sold at the regular price keeps it when it switches interval.
+            { regular: targetTier !== sub.tier || unlocks.soldAtRegular(sub, table) }
         );
         if (purchase.error) {
             return res.status(purchase.status).json({ success: false, code: purchase.code, message: purchase.error });
@@ -1540,9 +1541,7 @@ function movePricing(table, sub, homeAddress, now = new Date()) {
     // Upper West Side, for now), keeps it when the car's home moves: a move
     // never takes it under $500.
     const regular = unlocks.regularCents(sub.interval, table);
-    const listed = sub.pricing && sub.pricing.listAmountCents;
-    const soldRegular = listed === regular && unlocks.hasRegularPrice(sub.pricing.neighborhoodKey);
-    if (!quote.error && soldRegular && quote.amountCents < regular) {
+    if (!quote.error && unlocks.soldAtRegular(sub, table) && quote.amountCents < regular) {
         quote = { ...quote, unitAmountCents: regular, amountCents: regular, regular: true };
     }
     // The amount the next bill would carry if they stayed put: a price an
